@@ -10,7 +10,7 @@ URL = 'https://www.clouddrive2.com/api/clouddrive.proto'
 TARGET = Path(__file__).resolve().parents[1] / 'app/vendor'
 TARGET.mkdir(parents=True, exist_ok=True)
 data = urllib.request.urlopen(URL, timeout=60).read()
-EXPECTED_SHA256 = '838ebe12b7203510bc1749422a11a2f1c9d02dd9287503250074786f8b06b69b'
+EXPECTED_SHA256 = '279ad6a16fb0218430bd94f222cfc5cbfe1fc15c64a7aa5a32e39e53b1d1acdd'
 if hashlib.sha256(data).hexdigest() != EXPECTED_SHA256:
     raise SystemExit('CloudDrive2 API definition changed; review and update the pinned checksum before building.')
 # The API is a build-time dependency, never a source of runtime credentials.
