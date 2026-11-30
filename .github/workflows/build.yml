@@ -53,6 +53,18 @@ jobs:
       - name: Check repository for accidental credentials
         run: python scripts/check_public.py
 
+  verify-image:
+    if: github.event_name == 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Build the release image without publishing
+        run: docker build --platform linux/amd64 --tag nas-compress-backup:ci .
+      - name: Check the app imports with the image's Python and generated bindings
+        run: docker run --rm --network none nas-compress-backup:ci python -c "import app.main"
+
   publish:
     needs: test
     if: github.event_name != 'pull_request'
