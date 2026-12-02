@@ -17,6 +17,7 @@ def state(tmp_path, monkeypatch):
         monkeypatch.setattr(core, name, tmp_path / relative)
     monkeypatch.setattr(core, 'DB', core.DATA / 'state.sqlite3')
     monkeypatch.setattr(core, 'SECRET_FILE', core.DATA / 'secrets.json')
+    monkeypatch.setenv('NCB_BOOTSTRAP', str(tmp_path / 'bootstrap.json'))
     monkeypatch.setattr(core, 'ROOTS', [source])
     monkeypatch.setattr(core, 'HOST_DATA', str(core.DATA))
     monkeypatch.setattr(core, 'HOST_WORK', str(core.WORK))

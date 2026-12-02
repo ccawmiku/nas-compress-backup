@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -111,38 +112,60 @@ def test_bounded_fragment_pipeline_incremental_and_par2(state, monkeypatch, tmp_
     assert record['sha256'] == hashlib.sha256(content).hexdigest()
     assert core.disk_used() == 0
     assert all(len(value) <= core.MAX_UPLOAD for value in FakeCloud.remote.values())
-    # Reassemble the large file using real encrypted archives, not its original source.
-    restored = bytearray()
-    extracted = tmp_path / 'readback'
-    extracted.mkdir()
-    for part in parts:
-        prefix = '/bd/群晖压缩备份/' + task['id'] + '/groups/' + part['group'] + '/'
-        pack = extracted / part['archive']
-        pack.write_bytes(FakeCloud.remote[prefix + part['archive']])
-        if not restored:
-            wrong = subprocess.run([os.getenv('NCB_7ZZ', '7zz'), 'l', '-pwrong-fixture-password', str(pack)], capture_output=True)
-            assert wrong.returncode != 0
-            assert part['entry'].encode() not in wrong.stdout
-        run = subprocess.run([os.getenv('NCB_7ZZ', '7zz'), 'x', '-so', '-pfixture-password-only', str(pack), part['entry']], capture_output=True)
-        assert run.returncode == 0
-        restored.extend(run.stdout)
-    assert bytes(restored) == content
-    # Delete one complete cloud object in a scratch replica and repair it with PAR2.
-    group_id = parts[0]['group']
-    prefix = '/bd/群晖压缩备份/' + task['id'] + '/groups/' + group_id + '/'
-    repair = tmp_path / 'repair'
-    repair.mkdir()
+    # Restore from a replica of the published task directory and its encrypted index.
+    downloaded = tmp_path / 'downloaded'
+    prefix = result['cloud_dest'] + '/'
     for remote, data in FakeCloud.remote.items():
         if remote.startswith(prefix):
-            (repair / remote[len(prefix):]).write_bytes(data)
-    missing = repair / parts[0]['archive']
+            path = downloaded / remote[len(prefix):]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+    generation = result['catalog_generation']
+    receipt, = downloaded.glob(f'catalog-*/catalog-{generation}-*.json')
+    index_archive = receipt.parent / json.loads(receipt.read_text(encoding='utf-8'))['objects'][0]['name']
+    seven = os.getenv('NCB_7ZZ', '7zz')
+    password = 'fixture-password-only'
+    extracted = subprocess.run([seven, 'x', '-so', '-p' + password, str(index_archive), 'current-index.json'],
+                               check=True, capture_output=True, timeout=30)
+    index = tmp_path / 'current-index.json'
+    index.write_bytes(extracted.stdout)
+    password_file = tmp_path / 'archive-password.txt'
+    password_file.write_text(password, encoding='utf-8')
+    output = tmp_path / 'restored' / large.name
+    restore = [sys.executable, str(Path(__file__).resolve().parents[1] / 'scripts' / 'restore_file.py'),
+               '--index', str(index), '--archives', str(downloaded), '--path', str(large),
+               '--output', str(output), '--password-file', str(password_file), '--7zz', seven]
+
+    first_pack = downloaded / 'groups' / parts[0]['group'] / parts[0]['archive']
+    wrong = subprocess.run([seven, 'l', '-pwrong-fixture-password', str(first_pack)], capture_output=True, timeout=30)
+    assert wrong.returncode != 0
+    assert parts[0]['entry'].encode() not in wrong.stdout
+
+    # A missing later pack must leave no partial output, so repair can be retried.
+    repair = downloaded / 'groups' / parts[1]['group']
+    missing = repair / parts[1]['archive']
+    assert missing != first_pack
     expected = core.digest_file(missing)
     missing.unlink()
-    subprocess.run([os.getenv('NCB_PAR2', 'par2'), 'repair', '-q', str(repair / 'recovery.par2')], cwd=repair, check=True, capture_output=True)
-    assert core.digest_file(missing) == expected
-    # Next run is incremental: a deleted NAS source keeps its last cloud mapping.
-    before = len([k for k in FakeCloud.remote if '/groups/' in k])
     large.unlink()
+    failed = subprocess.run(restore, capture_output=True, text=True, timeout=30)
+    assert failed.returncode != 0
+    assert 'Fragment verification failed' in failed.stderr
+    assert not output.exists()
+    assert not output.with_suffix(output.suffix + '.partial').exists()
+
+    subprocess.run([os.getenv('NCB_PAR2', 'par2'), 'repair', '-q', '-t1', '-m96', 'recovery.par2'],
+                   cwd=repair, check=True, capture_output=True, timeout=60)
+    assert core.digest_file(missing) == expected
+    subprocess.run(restore, check=True, capture_output=True, timeout=30)
+    assert output.read_bytes() == content
+    output.write_bytes(b'existing destination')
+    refused = subprocess.run(restore, capture_output=True, text=True, timeout=30)
+    assert refused.returncode != 0
+    assert 'Output already exists' in refused.stderr
+    assert output.read_bytes() == b'existing destination'
+
+    # Next run is incremental: a deleted NAS source keeps its last cloud mapping.
     (state / '说明.txt').write_text('第二版\n', encoding='utf-8')
     core.execute("UPDATE tasks SET operation='backup',status='queued',run_id=NULL,manual=1 WHERE id=?", (task['id'],))
     result = process(core.one('SELECT * FROM tasks WHERE id=?', (task['id'],)))
