@@ -4,9 +4,9 @@ anyio==4.16.0
 certifi==2026.10.23
 charset-normalizer==3.5.2
 click==8.5.0
-fastapi==0.165.0
-grpcio==1.85.3
-grpcio-tools==1.85.3
+fastapi==0.165.1
+grpcio==1.86.0
+grpcio-tools==1.86.0
 h11==0.16.0
 idna==3.20
 opentelemetry-api==1.45.2
@@ -18,4 +18,4 @@ starlette==1.10.0
 typing-extensions==4.16.0
 typing-inspection==0.4.5
 urllib3==2.8.0
-uvicorn==0.54.0
+uvicorn==0.55.0
